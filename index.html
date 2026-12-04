@@ -443,6 +443,8 @@ select{width:100%; background:rgba(255,255,255,0.06); border:1px solid var(--car
   .reply-box .btn::after{display:none;}
   .reply-box .plat-send-indicator{display:none;}
   .btn-catalogo{padding:9px 12px; font-size:13px; border-radius:20px;}
+  .reply-box .btn-txt{display:none;}
+  .reply-box input{min-width:0;}
 
   /* Catálogo mobile */
   .catalogo-panel{bottom:56px; border-radius:16px 16px 0 0; max-height:60vh;}
@@ -1629,6 +1631,7 @@ function renderChatAbierto(){
     replyArea = `<div class="reply-box">
           <div class="plat-send-indicator">${platIcon(canal)} <span>vía ${canalInfo?.nombre||canal}</span></div>
           <button class="btn-catalogo" onclick="toggleCatalogo()">📱 Catálogo</button>
+          <button class="btn-catalogo" onclick="enviarCotizadorCliente()" title="Enviar al cliente el link para cotizar su iPhone usado">💲<span class="btn-txt"> Cotizar usado</span></button>
           <input id="chatInput" placeholder="Escribí una respuesta..." onkeydown="if(event.key==='Enter') enviarDesdeChat()">
           <button class="btn" onclick="enviarDesdeChat()">Enviar</button>
         </div>
@@ -1814,6 +1817,42 @@ async function enviarInfoEquipo(equipoId){
   }
 }
 
+
+/* ---------- COTIZADOR DE USADOS: envía al cliente el link de cotizar.html (queda registrado qué agente lo envió) ---------- */
+const COTIZADOR_URL = 'https://adrianecoria.github.io/aruba-apple-crm/cotizar.html';
+async function enviarCotizadorCliente(){
+  if(!conversacionAbierta) return;
+  const { canal, de } = conversacionAbierta;
+  if(!de) return;
+  if(!confirm('¿Enviarle al cliente el link para cotizar su iPhone usado?')) return;
+  if(!esAdmin()){
+    const puedo = await reclamarConversacion(canal, de);
+    if(!puedo){ renderChatAbierto(); renderListaUnificada(); return; }
+    renderListaUnificada();
+  }
+  try{
+    const { data:filas, error:errDatos } = await sb.from('crm_datos').select('clave,valor').in('clave', ['stock_equipos','cotizador_config']);
+    if(errDatos) throw new Error(errDatos.message);
+    const mapa = {}; (filas||[]).forEach(f=>mapa[f.clave]=f.valor);
+    // Mismo precio que Marketing en el CRM: equipos disponibles; si hay varios del mismo modelo/capacidad, el más alto
+    const p = {};
+    (mapa.stock_equipos||[]).filter(e=>e.estado==='disponible' && e.modelo && e.almacenamiento).forEach(e=>{
+      const precio = Number(e.sugerido || e.venta || e.compra) || 0;
+      if(!precio) return;
+      const k = String(e.modelo).trim()+'|'+String(e.almacenamiento).replace(/\s/g,'').toUpperCase();
+      if(!p[k] || precio > p[k]) p[k] = precio;
+    });
+    const ag = (sesionActual && (sesionActual.nombre || sesionActual.usuario)) || '';
+    const datos = { v:1, w:((mapa.cotizador_config||{}).wa||''), f:new Date().toISOString().slice(0,10), ag:String(ag).slice(0,60), o:'mensajes', p };
+    const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(datos)))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+    const texto = `📲 ¡Cotizá tu iPhone usado en 1 minuto!\n\nElegí el modelo, la batería, contanos si tiene algún detalle y subí fotos. Al instante ves cuánto te lo tomamos 👇\n\n${COTIZADOR_URL}#d=${b64}`;
+    const { data, error } = await sb.functions.invoke('enviar-mensaje', { body: { canal, destinatario:de, texto } });
+    if(error) throw new Error(error.message || 'Error');
+    if(data && !data.ok) throw new Error(data.error || 'Error al enviar');
+  }catch(e){
+    alert('No se pudo enviar el cotizador: ' + (e.message||e));
+  }
+}
 async function enviarFotoEquipo(equipoId){
   if(!conversacionAbierta) return;
   const equipo = catalogoEquipos.find(e => e.id === equipoId);
